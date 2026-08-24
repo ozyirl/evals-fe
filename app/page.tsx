@@ -1,5 +1,7 @@
 import Image from "next/image";
+import { Show, SignInButton } from "@clerk/nextjs";
 import { HealthCheck } from "./health-check";
+import { AssessImage } from "./assess-image";
 
 export default function Home() {
   return (
@@ -64,7 +66,22 @@ export default function Home() {
             Documentation
           </a>
         </div>
-        <HealthCheck />
+        <div className="flex w-full flex-col gap-6">
+          <HealthCheck />
+          <Show when="signed-in">
+            <AssessImage />
+          </Show>
+          <Show when="signed-out">
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              <SignInButton mode="modal">
+                <button className="font-medium text-zinc-950 underline dark:text-zinc-50">
+                  Sign in
+                </button>
+              </SignInButton>{" "}
+              to assess food photo quality.
+            </p>
+          </Show>
+        </div>
       </main>
     </div>
   );

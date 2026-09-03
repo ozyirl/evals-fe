@@ -54,4 +54,6 @@ export type ImageAssessmentResult = {
   requiresEnhancement: boolean;
   needsReview: boolean;
   assessment: ImageQualityAssessment;
+  /** Downstream handler the server dispatched the image to. */
+  destination: "enhance" | "keep";
 };

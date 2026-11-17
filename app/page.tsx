@@ -1,6 +1,11 @@
 import { auth } from "@clerk/nextjs/server";
 import { SignInButton } from "@clerk/nextjs";
-import { listAssessments, type AssessmentRow } from "@/lib/api";
+import {
+  getEvalSummary,
+  listAssessments,
+  type AssessmentRow,
+  type EvalSummary,
+} from "@/lib/api";
 import { stageStatuses } from "@/lib/pipeline";
 import { Console } from "./console";
 import { PipelineGraph } from "./pipeline-graph";
@@ -10,24 +15,26 @@ export default async function Home() {
 
   return (
     <main className="surface-grid flex-1">
-      {userId ? <Console initialRuns={await runsFor(getToken)} /> : <Landing />}
+      {userId ? <Console {...(await initialState(getToken))} /> : <Landing />}
     </main>
   );
 }
 
 /**
- * The run list is user-scoped, so it is read on the server with the caller's
- * own token and handed to the console as its starting state.
+ * The run list and the eval summary are user-scoped, so both are read on the
+ * server with the caller's own token and handed to the console as its
+ * starting state.
  */
-async function runsFor(
+async function initialState(
   getToken: () => Promise<string | null>,
-): Promise<AssessmentRow[]> {
-  try {
-    return await listAssessments(await getToken());
-  } catch {
-    // A cold or unreachable API should still render the console.
-    return [];
-  }
+): Promise<{ initialRuns: AssessmentRow[]; initialSummary: EvalSummary | null }> {
+  const token = await getToken();
+  // A cold or unreachable API should still render the console.
+  const [initialRuns, initialSummary] = await Promise.all([
+    listAssessments(token).catch(() => []),
+    getEvalSummary(token).catch(() => null),
+  ]);
+  return { initialRuns, initialSummary };
 }
 
 function Landing() {
@@ -42,9 +49,11 @@ function Landing() {
         </h1>
         <p className="text-[15px] leading-7 text-muted">
           A merchant uploads a food photo. An agent decides whether it is good
-          enough to publish, holds back the calls it is unsure about, and writes
-          the instructions for fixing the rest. Every hop is logged, so the
-          agent&apos;s decisions can be scored rather than trusted.
+          enough to publish and holds back the calls it is unsure about. The
+          rest are enhanced, judged against the original, and retried on a
+          failed verdict until a candidate clears QA or the attempts run out.
+          Every hop is logged, so the loop is scored — pass@k and a confusion
+          matrix against human labels — rather than trusted.
         </p>
         <div className="flex items-center gap-3">
           <SignInButton mode="modal">

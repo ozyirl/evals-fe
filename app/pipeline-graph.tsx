@@ -1,14 +1,17 @@
 "use client";
 
-import type { ImageAssessmentResult } from "@/lib/api";
+import type { EvalSummary, FinalCheck, ImageQaResult } from "@/lib/api";
 import {
   formatMs,
   gateBranch,
+  hopIteration,
+  hopsForStage,
   STAGES,
   type Hop,
   type Stage,
   type StageStatus,
 } from "@/lib/pipeline";
+import type { RunResult } from "@/lib/run";
 
 const STATUS_STYLE: Record<
   StageStatus,
@@ -59,38 +62,36 @@ const LANES = [
   {
     pass: "first" as const,
     label: "Pass 1",
-    note: "running today",
-    tone: "text-keep",
+    note: "assess, gate, route, plan",
   },
   {
     pass: "second" as const,
     label: "Pass 2",
-    note: "designed, not built",
-    tone: "text-faint",
+    note: "generate, judge, retry, publish",
   },
   {
     pass: "eval" as const,
     label: "Eval layer",
-    note: "designed, not built",
-    tone: "text-faint",
+    note: "across your runs, not per run",
   },
 ];
 
 /**
- * The graph the server actually executes, plus the parts of the design that do
- * not exist yet. Built stages take their status from logged hops, so nothing
- * here is animated on a guess.
+ * The graph the server executes, with the cohort metrics that sit on top of
+ * it. Stages take their status from logged hops, so nothing here is animated
+ * on a guess.
  */
 export function PipelineGraph({
   statuses,
   hops,
   result,
+  summary = null,
 }: {
   statuses: Record<string, StageStatus>;
   hops: Hop[];
-  result: ImageAssessmentResult | null;
+  result: RunResult | null;
+  summary?: EvalSummary | null;
 }) {
-  const byStep = new Map(hops.map((hop) => [hop.step, hop]));
   const branch = gateBranch(hops);
 
   return (
@@ -112,7 +113,7 @@ export function PipelineGraph({
               <span className="text-xs font-semibold tracking-wide uppercase">
                 {lane.label}
               </span>
-              <span className={`text-xs ${lane.tone}`}>{lane.note}</span>
+              <span className="text-xs text-faint">{lane.note}</span>
             </div>
             <div className="thin-scroll -mx-1 flex items-stretch gap-1 overflow-x-auto px-1 pb-2">
               {STAGES.filter((stage) => stage.pass === lane.pass).map(
@@ -121,17 +122,8 @@ export function PipelineGraph({
                     <Node
                       stage={stage}
                       status={statuses[stage.key] ?? "idle"}
-                      note={stageNote(stage, byStep, branch, result)}
-                      latency={
-                        stage.step
-                          ? formatMsOrNull(
-                              stage.step
-                                .split("|")
-                                .map((step) => byStep.get(step))
-                                .find(Boolean)?.latencyMs,
-                            )
-                          : null
-                      }
+                      note={stageNote(stage, hops, branch, result, summary)}
+                      latency={stageLatency(hopsForStage(hops, stage))}
                     />
                     {index < lanes.length - 1 && <Connector />}
                   </div>
@@ -221,8 +213,9 @@ function Legend() {
   const items = [
     ["bg-keep", "ran"],
     ["bg-brand", "running"],
+    ["bg-fail", "failed"],
     ["bg-line", "skipped branch"],
-    ["ring-1 ring-faint", "not built"],
+    ["bg-faint", "idle"],
   ] as const;
 
   return (
@@ -237,20 +230,43 @@ function Legend() {
   );
 }
 
-function formatMsOrNull(ms: number | null | undefined): string | null {
-  return ms === null || ms === undefined ? null : formatMs(ms);
+/**
+ * Time spent in a stage. A loop stage ran once per attempt, so its hops are
+ * summed and the count is shown alongside.
+ */
+function stageLatency(own: Hop[]): string | null {
+  const timed = own.filter(
+    (hop) => hop.latencyMs !== null && hop.latencyMs !== undefined,
+  );
+  if (timed.length === 0) return null;
+  const total = timed.reduce((sum, hop) => sum + (hop.latencyMs ?? 0), 0);
+  return timed.length > 1 ? `${formatMs(total)} ×${timed.length}` : formatMs(total);
+}
+
+function metadataOf<T>(hop: Hop | undefined, key: string): T | null {
+  const value = hop?.metadata[key];
+  return value && typeof value === "object" ? (value as T) : null;
+}
+
+function percent(rate: number): string {
+  return `${Math.round(rate * 100)}%`;
 }
 
 /** The one line of run-specific evidence a node earns once it has executed. */
 function stageNote(
   stage: Stage,
-  byStep: Map<string, Hop>,
+  hops: Hop[],
   branch: "label" | "flag_for_review" | null,
-  result: ImageAssessmentResult | null,
+  result: RunResult | null,
+  summary: EvalSummary | null,
 ): string | null {
+  const own = hopsForStage(hops, stage);
+  const latest = own[own.length - 1];
+  const enhancement = result?.enhancement ?? null;
+
   switch (stage.key) {
     case "resolve": {
-      const meta = byStep.get("resolve_image")?.metadata;
+      const meta = latest?.metadata;
       if (!meta) return null;
       const type = String(meta.mimeType ?? "").replace("image/", "");
       const size = Number(meta.byteSize ?? 0);
@@ -273,7 +289,68 @@ function stageNote(
       return edits ? `${edits} edit${edits === 1 ? "" : "s"}` : null;
     }
     case "persist":
-      return byStep.get("persist_assessment") ? "row + hops written" : null;
+      return latest ? "row + hops written" : null;
+    case "generate": {
+      const attempt =
+        (latest && hopIteration(latest)) ||
+        enhancement?.attempts.length ||
+        own.length;
+      if (!attempt) return null;
+      const max = enhancement?.maxAttempts ?? Number(latest?.metadata.maxAttempts);
+      return max ? `attempt ${attempt} of ${max}` : `attempt ${attempt}`;
+    }
+    case "llm-qa": {
+      if (enhancement) {
+        if (enhancement.passedIteration !== null)
+          return `passed @${enhancement.passedIteration}`;
+        const judged = enhancement.attempts.filter((attempt) => attempt.qa).length;
+        return judged > 0 ? `failed ×${judged}` : null;
+      }
+      // Mid-run there is no summary yet, only the verdicts logged so far.
+      const verdicts = own
+        .map((hop) => metadataOf<ImageQaResult>(hop, "qa"))
+        .filter((qa): qa is ImageQaResult => qa !== null);
+      if (verdicts.length === 0) return null;
+      const passed = verdicts.find((qa) => qa.passed);
+      return passed ? `passed @${passed.iteration}` : `failed ×${verdicts.length}`;
+    }
+    case "retry":
+      return own.length > 0
+        ? `${own.length} revision${own.length === 1 ? "" : "s"}`
+        : null;
+    case "post": {
+      const check =
+        enhancement?.finalCheck ?? metadataOf<FinalCheck>(latest, "finalCheck");
+      if (!check) return null;
+      const failed = check.checks.filter((item) => !item.passed).length;
+      return check.passed
+        ? `${check.checks.length} checks passed`
+        : `${failed} check${failed === 1 ? "" : "s"} failed`;
+    }
+    case "publish": {
+      const kind =
+        result?.outcome === "published_enhanced"
+          ? "enhanced"
+          : result?.outcome === "published_original"
+            ? "original"
+            : latest?.status === "completed"
+              ? String(latest.metadata.kind ?? "")
+              : "";
+      return kind ? `→ published ${kind}` : null;
+    }
+    case "passk": {
+      if (!summary) return null;
+      const { cohort, overall } = summary.passAtK;
+      const last = overall[overall.length - 1];
+      if (!cohort || !last) return "no judged runs yet";
+      return `${percent(last.rate)} by k=${last.k} · n=${cohort}`;
+    }
+    case "matrix": {
+      if (!summary) return null;
+      const { labelled, accuracy } = summary.confusion;
+      if (!labelled || accuracy === null) return "no human labels yet";
+      return `${percent(accuracy)} accuracy · n=${labelled}`;
+    }
     default:
       return null;
   }

@@ -23,7 +23,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Closed-loop evals",
   description:
-    "Closed-loop evaluation for a multimodal food-photo agent: assess, route, prompt, and log every hop.",
+    "Closed-loop evaluation for a multimodal food-photo agent: assess, route, enhance, judge, retry, publish — and score every hop.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

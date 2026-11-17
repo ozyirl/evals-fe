@@ -1,13 +1,21 @@
 "use client";
 
-import type { AssessmentRow } from "@/lib/api";
+import type { AssessmentRow, RunOutcome } from "@/lib/api";
 import { rowTitle } from "@/lib/run";
 import { TimeAgo } from "./time-ago";
 
+const OUTCOME_SHORT: Record<RunOutcome, { text: string; tone: string }> = {
+  published_enhanced: { text: "published", tone: "text-keep" },
+  published_original: { text: "published", tone: "text-keep" },
+  held_for_review: { text: "held", tone: "text-review" },
+  rejected: { text: "rejected", tone: "text-fail" },
+  error: { text: "error", tone: "text-fail" },
+};
+
 /**
  * Persisted runs for the signed-in user. The tallies are plain descriptive
- * counts over those runs — the labelled eval (pass@k, confusion matrix) is the
- * part that does not exist yet.
+ * counts over the rows listed here; the labelled eval (pass@k, confusion
+ * matrix) lives in the eval panel.
  */
 export function RunHistory({
   rows,
@@ -82,8 +90,30 @@ export function RunHistory({
                   {row.confidence !== null && (
                     <span>{row.confidence.toFixed(2)} conf</span>
                   )}
-                  {row.needsReview && (
-                    <span className="text-review">review</span>
+                  {row.outcome ? (
+                    <span className={OUTCOME_SHORT[row.outcome].tone}>
+                      {OUTCOME_SHORT[row.outcome].text}
+                    </span>
+                  ) : (
+                    row.needsReview && (
+                      <span className="text-review">review</span>
+                    )
+                  )}
+                  {row.humanLabel && (
+                    <span
+                      className={
+                        row.humanLabel === row.label
+                          ? "text-muted"
+                          : "text-fail"
+                      }
+                      title={`Human label: ${row.humanLabel}${
+                        row.label && row.humanLabel !== row.label
+                          ? " — disagrees with the agent"
+                          : ""
+                      }`}
+                    >
+                      human {row.humanLabel.toLowerCase()}
+                    </span>
                   )}
                   <span className="ml-auto">
                     <TimeAgo iso={row.createdAt} />

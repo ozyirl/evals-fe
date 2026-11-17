@@ -103,8 +103,8 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
         <Prompt prompt={enhancementPrompt} />
       ) : (
         <p className="rounded-lg border border-dashed border-line-soft px-3 py-2 text-[11px] text-faint">
-          No enhancement prompt — the router kept this image, so the prompting
-          agent never ran.
+          No enhancement prompt — the prompting agent only runs for images
+          routed to enhancement.
         </p>
       )}
     </section>
@@ -161,13 +161,19 @@ function ScoreBar({ label, value }: { label: string; value: number }) {
 }
 
 /** The prompter's JSON, read as instructions rather than as a blob. */
-function Prompt({ prompt }: { prompt: EnhancementPrompt }) {
+export function Prompt({
+  prompt,
+  title = "Enhancement prompt",
+}: {
+  prompt: EnhancementPrompt;
+  title?: string;
+}) {
   const [raw, setRaw] = useState(false);
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-line bg-raised p-3">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-xs font-semibold">Enhancement prompt</h3>
+        <h3 className="text-xs font-semibold">{title}</h3>
         <button
           type="button"
           onClick={() => setRaw((value) => !value)}

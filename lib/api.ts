@@ -72,6 +72,65 @@ export type EnhancementPrompt = {
   negativePrompt: string;
 };
 
+/** Where a run ended up once the loop had nothing left to do. */
+export type RunOutcome =
+  | "published_original"
+  | "published_enhanced"
+  | "held_for_review"
+  | "rejected"
+  | "error";
+
+export type QaGoal =
+  | "improvement"
+  | "editAdherence"
+  | "preservation"
+  | "artifactFree";
+
+/** The judge's verdict on one candidate, with the policy already applied. */
+export type ImageQaResult = {
+  runId: string;
+  iteration: number;
+  passed: boolean;
+  needsReview: boolean;
+  policyVersion: string;
+  confidence: number;
+  /** Each 0–1. */
+  scores: Record<QaGoal, number>;
+  improved: boolean;
+  preservationViolations: string[];
+  issues: string[];
+  reason: string;
+};
+
+/** One generated candidate and what the judge made of it. */
+export type EnhancementAttempt = {
+  /** One-based. */
+  iteration: number;
+  /** The plan used for this candidate; revised on retries. */
+  prompt: EnhancementPrompt;
+  /** Null when the candidate could not be stored. */
+  imageUrl: string | null;
+  mimeType: string | null;
+  byteSize: number | null;
+  /** Null when generation or the judge call errored. */
+  qa: ImageQaResult | null;
+  error: string | null;
+};
+
+export type FinalCheck = {
+  passed: boolean;
+  checks: { name: string; passed: boolean; detail: string }[];
+};
+
+export type EnhancementSummary = {
+  provider: string;
+  model: string;
+  maxAttempts: number;
+  attempts: EnhancementAttempt[];
+  passedIteration: number | null;
+  finalCheck: FinalCheck | null;
+};
+
 export type ImageAssessmentResult = {
   runId: string;
   label: "ENHANCE" | "KEEP";
@@ -81,6 +140,11 @@ export type ImageAssessmentResult = {
   /** Downstream handler the server dispatched the image to. */
   destination: "enhance" | "keep";
   enhancementPrompt: EnhancementPrompt | null;
+  /** Null when the second pass never ran: KEEP, or held before any edit. */
+  enhancement: EnhancementSummary | null;
+  outcome: RunOutcome;
+  outcomeReason: string;
+  publishedImageUrl: string | null;
 };
 
 /** One `started`/`completed`/`failed` hop record from `pipeline_events`. */
@@ -118,22 +182,73 @@ export type AssessmentRow = {
   latencyMs: number | null;
   errorMessage: string | null;
   enhancementPrompt: EnhancementPrompt | null;
+  enhancement: EnhancementSummary | null;
+  outcome: RunOutcome | null;
+  outcomeReason: string | null;
+  publishedImageUrl: string | null;
+  /** What a person says the decision should have been. */
+  humanLabel: "ENHANCE" | "KEEP" | null;
+  humanLabeledAt: string | null;
   createdAt: string;
 };
 
-export function assessByUrl(token: string | null, imageUrl: string) {
+export type KPoint = { k: number; passed: number; rate: number };
+
+/** Cohort metrics over the caller's own runs. */
+export type EvalSummary = {
+  runs: {
+    total: number;
+    completed: number;
+    failed: number;
+    enhance: number;
+    keep: number;
+    needsReview: number;
+  };
+  outcomes: Record<RunOutcome, number>;
+  passAtK: {
+    /** Runs with at least one QA-scored candidate. */
+    cohort: number;
+    maxK: number;
+    /** Pass-by-k: an accepted candidate within the first k iterations. */
+    overall: KPoint[];
+    goals: Record<QaGoal, KPoint[]>;
+    thresholds: Record<QaGoal, number>;
+  };
+  /** Agent decision against the human label, with ENHANCE as the positive class. */
+  confusion: {
+    labelled: number;
+    truePositive: number;
+    falsePositive: number;
+    falseNegative: number;
+    trueNegative: number;
+    accuracy: number | null;
+    precision: number | null;
+    recall: number | null;
+  };
+};
+
+/**
+ * `runId` is minted on the client so the hop log can be polled while the
+ * request is still in flight; the server adopts it as the run's id.
+ */
+export function assessByUrl(
+  token: string | null,
+  imageUrl: string,
+  runId?: string,
+) {
   return apiFetch<ImageAssessmentResult>("/agent/assess-image", {
     token,
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageUrl }),
+    body: JSON.stringify(runId ? { imageUrl, runId } : { imageUrl }),
   });
 }
 
-export function assessByFile(token: string | null, file: File) {
+export function assessByFile(token: string | null, file: File, runId?: string) {
   const form = new FormData();
   // Field name must stay "file" — that is what FileInterceptor expects.
   form.append("file", file);
+  if (runId) form.append("runId", runId);
   return apiFetch<ImageAssessmentResult>("/agent/assess-image/file", {
     token,
     method: "POST",
@@ -151,6 +266,27 @@ export function listAssessments(token: string | null) {
 
 export function listEvents(token: string | null, runId: string) {
   return apiFetch<PipelineEvent[]>(`/agent/assessments/${runId}/events`, {
+    token,
+    cache: "no-store",
+  });
+}
+
+/** Records, or with `null` clears, the human label a run is scored against. */
+export function setHumanLabel(
+  token: string | null,
+  runId: string,
+  label: "ENHANCE" | "KEEP" | null,
+) {
+  return apiFetch<AssessmentRow>(`/agent/assessments/${runId}/label`, {
+    token,
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label }),
+  });
+}
+
+export function getEvalSummary(token: string | null) {
+  return apiFetch<EvalSummary>("/agent/evals/summary", {
     token,
     cache: "no-store",
   });

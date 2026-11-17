@@ -1,12 +1,12 @@
 import type { PipelineEvent } from "./api";
 
 /**
- * The closed loop as designed, versus the closed loop as built.
+ * The closed loop, stage by stage.
  *
  * `step` matches the name the server writes into `pipeline_events`, so a stage
  * lights up from a real logged hop rather than from a guess on the client.
- * Stages with `built: false` have no server step yet — they stay dimmed so the
- * demo shows the shape of the whole loop without claiming it runs.
+ * Eval-layer stages are cohort metrics rather than graph nodes: they have no
+ * per-run step and take their status from the eval summary instead.
  */
 export type StageStatus =
   | "idle"
@@ -14,11 +14,15 @@ export type StageStatus =
   | "done"
   | "skipped"
   | "failed"
+  /** Designed but with no server step behind it. Nothing uses it today. */
   | "unbuilt";
 
 export type Stage = {
   key: string;
-  /** Server step name in `pipeline_events`, or null when not implemented. */
+  /**
+   * Server step name in `pipeline_events`; several are joined with `|`. Null
+   * for a stage that is not a graph node.
+   */
   step: string | null;
   title: string;
   /** Which agent, if the stage is a model call. */
@@ -63,7 +67,7 @@ export const STAGES: Stage[] = [
     step: "route",
     title: "Router",
     detail:
-      "Dispatches on the label the agent already decided. Downstream handlers are still stubs.",
+      "Dispatches on the label the agent already decided: ENHANCE enters the second pass, KEEP goes straight to publish.",
     pass: "first",
     built: true,
   },
@@ -89,44 +93,54 @@ export const STAGES: Stage[] = [
   },
   {
     key: "generate",
-    step: null,
+    step: "enhance_image",
     title: "Generate image",
     agent: "Agent 3",
-    detail: "Apply the enhancement prompt and produce a candidate image.",
+    detail:
+      "Apply the enhancement prompt to the original and produce a candidate image.",
     pass: "second",
-    built: false,
+    built: true,
+    conditional: true,
   },
   {
     key: "llm-qa",
-    step: null,
+    step: "evaluate_enhancement",
     title: "LLM QA",
-    detail: "Judge the candidate against the original. Pass, fail, or retry.",
+    detail:
+      "Judge the candidate against the original and the plan; the policy thresholds decide pass or fail.",
     pass: "second",
-    built: false,
+    built: true,
+    conditional: true,
   },
   {
     key: "retry",
-    step: null,
+    step: "revise_prompt",
     title: "Retry loop",
-    detail: "Feed a failed verdict back into prompting, up to k attempts.",
+    detail:
+      "Feed a failed verdict back into prompting and try again, up to k attempts.",
     pass: "second",
-    built: false,
+    built: true,
+    conditional: true,
   },
   {
     key: "post",
-    step: null,
+    step: "post_process",
     title: "Post-process & final QA",
-    detail: "Last check before the image is allowed out.",
+    detail:
+      "Normalise the accepted candidate and run the last deterministic checks before it is allowed out.",
     pass: "second",
-    built: false,
+    built: true,
+    conditional: true,
   },
   {
     key: "publish",
-    step: null,
+    step: "publish",
     title: "Publish",
-    detail: "Hand the approved image to the catalogue.",
+    detail:
+      "Hand the approved image to the catalogue: the enhanced one, or the original when it was kept.",
     pass: "second",
-    built: false,
+    built: true,
+    conditional: true,
   },
   {
     key: "passk",
@@ -134,7 +148,7 @@ export const STAGES: Stage[] = [
     title: "pass@k",
     detail: "Share of runs that pass within k iterations, per QA goal.",
     pass: "eval",
-    built: false,
+    built: true,
   },
   {
     key: "matrix",
@@ -142,7 +156,7 @@ export const STAGES: Stage[] = [
     title: "Confusion matrix",
     detail: "Agent decisions scored against human labels.",
     pass: "eval",
-    built: false,
+    built: true,
   },
 ];
 
@@ -206,17 +220,32 @@ export const BOUNDARY_STEPS = new Set([
 export type RunPhase = "idle" | "running" | "finished";
 
 /**
- * Reads each stage's status off the hops that actually ran. While a run is in
- * flight the server has not reported anything yet, so built first-pass stages
- * show as running rather than pretending to know which node is executing.
+ * Every hop a stage produced, in start order. Loop stages repeat once per
+ * attempt, so a single stage can own several hops.
+ */
+export function hopsForStage(hops: Hop[], stage: Stage): Hop[] {
+  if (!stage.step) return [];
+  const steps = stage.step.split("|");
+  return hops.filter((hop) => steps.includes(hop.step));
+}
+
+/** What the cohort metrics can say; just enough of the eval summary to colour a stage. */
+export type EvalCoverage = { cohort: number; labelled: number };
+
+/**
+ * Reads each stage's status off the hops that actually ran. A stage that
+ * repeated takes the status of its latest hop, unless one is still running.
+ *
+ * Hops are polled while a run is in flight. Until the first one lands the
+ * unconditional first-pass stages read as running; after that only real hops
+ * count, so a stage with no hop yet is idle rather than assumed busy.
  */
 export function stageStatuses(
   hops: Hop[],
   phase: RunPhase,
+  coverage: EvalCoverage | null = null,
 ): Record<string, StageStatus> {
-  const byStep = new Map<string, Hop>();
-  for (const hop of hops) byStep.set(hop.step, hop);
-
+  const anyHop = hops.length > 0;
   const statuses: Record<string, StageStatus> = {};
 
   for (const stage of STAGES) {
@@ -225,22 +254,27 @@ export function stageStatuses(
       continue;
     }
 
-    const hop = stage.step
-      ?.split("|")
-      .map((step) => byStep.get(step))
-      .find(Boolean);
-
-    if (hop) {
-      statuses[stage.key] =
-        hop.status === "failed"
-          ? "failed"
-          : hop.status === "running"
-            ? "running"
-            : "done";
+    if (stage.pass === "eval") {
+      const count =
+        stage.key === "passk" ? coverage?.cohort : coverage?.labelled;
+      statuses[stage.key] = count ? "done" : "idle";
       continue;
     }
 
-    if (phase === "running") statuses[stage.key] = "running";
+    const own = hopsForStage(hops, stage);
+    const latest = own[own.length - 1];
+
+    if (latest) {
+      statuses[stage.key] = own.some((hop) => hop.status === "running")
+        ? "running"
+        : latest.status === "failed"
+          ? "failed"
+          : "done";
+      continue;
+    }
+
+    if (phase === "running")
+      statuses[stage.key] = !anyHop && !stage.conditional ? "running" : "idle";
     else if (phase === "finished")
       statuses[stage.key] = stage.conditional ? "skipped" : "idle";
     else statuses[stage.key] = "idle";
@@ -267,8 +301,20 @@ const STEP_LABELS: Record<string, string> = {
   flag_for_review: "Flag for review",
   route: "Route",
   prepare_prompt: "Prepare prompt",
+  enhance_image: "Generate image",
+  store_candidate: "Store candidate",
+  evaluate_enhancement: "LLM QA",
+  revise_prompt: "Revise prompt",
+  post_process: "Post-process & final QA",
+  publish: "Publish",
   persist_assessment: "Persist assessment",
 };
+
+/** The one-based attempt a loop hop belongs to, when the server recorded it. */
+export function hopIteration(hop: Hop): number | null {
+  const value = hop.metadata.iteration;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
 
 export function stepLabel(step: string): string {
   return STEP_LABELS[step] ?? step.replace(/_/g, " ");

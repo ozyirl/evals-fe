@@ -1,9 +1,30 @@
-import type { AssessmentRow, ImageAssessmentResult } from "./api";
+import type {
+  AssessmentRow,
+  EnhancementAttempt,
+  EnhancementSummary,
+  ImageAssessmentResult,
+  RunOutcome,
+} from "./api";
+
+/**
+ * A run's result as the panels read it. Rows written before the second pass
+ * existed carry no outcome, so it is nullable here even though a fresh
+ * response always has one.
+ */
+export type RunResult = Omit<
+  ImageAssessmentResult,
+  "outcome" | "outcomeReason"
+> & {
+  outcome: RunOutcome | null;
+  outcomeReason: string | null;
+};
 
 /** Everything the panels need about one run, whether it just ran or was loaded from history. */
 export type ViewRun = {
   runId: string;
-  result: ImageAssessmentResult | null;
+  result: RunResult | null;
+  /** What a person says the decision should have been; scored in the confusion matrix. */
+  humanLabel: "ENHANCE" | "KEEP" | null;
   errorMessage: string | null;
   source: "url" | "upload";
   /** Remote URL when there is one; a local object URL for a fresh upload. */
@@ -24,7 +45,15 @@ export function fromResult(
 ): ViewRun {
   return {
     runId: result.runId,
-    result,
+    // An older server omits the second-pass fields entirely.
+    result: {
+      ...result,
+      enhancement: result.enhancement ?? null,
+      outcome: result.outcome ?? null,
+      outcomeReason: result.outcomeReason ?? null,
+      publishedImageUrl: result.publishedImageUrl ?? null,
+    },
+    humanLabel: null,
     errorMessage: null,
     source,
     preview,
@@ -64,8 +93,13 @@ export function fromRow(row: AssessmentRow): ViewRun {
             reason: row.reason ?? "",
           },
           enhancementPrompt: row.enhancementPrompt,
+          enhancement: row.enhancement ?? null,
+          outcome: row.outcome ?? null,
+          outcomeReason: row.outcomeReason ?? null,
+          publishedImageUrl: row.publishedImageUrl ?? null,
         }
       : null,
+    humanLabel: row.humanLabel ?? null,
     errorMessage: row.errorMessage,
     source: row.source,
     preview: row.imageUrl,
@@ -75,6 +109,40 @@ export function fromRow(row: AssessmentRow): ViewRun {
     createdAt: row.createdAt,
   };
 }
+
+/**
+ * The candidate worth showing as "after" when nothing was published: the one
+ * that passed, else the latest that was stored.
+ */
+export function bestAttempt(
+  enhancement: EnhancementSummary,
+): EnhancementAttempt | null {
+  const passed = enhancement.attempts.find(
+    (attempt) => attempt.iteration === enhancement.passedIteration,
+  );
+  if (passed?.imageUrl) return passed;
+  return (
+    [...enhancement.attempts].reverse().find((attempt) => attempt.imageUrl) ??
+    null
+  );
+}
+
+export const OUTCOME_LABEL: Record<RunOutcome, string> = {
+  published_enhanced: "Published · enhanced",
+  published_original: "Published · original",
+  held_for_review: "Held for review",
+  rejected: "Rejected",
+  error: "Error",
+};
+
+/** Tailwind text/background pair per outcome, from the theme tokens. */
+export const OUTCOME_TONE: Record<RunOutcome, string> = {
+  published_enhanced: "bg-keep/15 text-keep",
+  published_original: "bg-keep/15 text-keep",
+  held_for_review: "bg-review/15 text-review",
+  rejected: "bg-fail/15 text-fail",
+  error: "bg-fail/15 text-fail",
+};
 
 export function rowTitle(row: AssessmentRow): string {
   if (row.fileName) return row.fileName;

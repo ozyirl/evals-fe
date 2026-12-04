@@ -81,8 +81,11 @@ export type GateRecord = {
   model: string;
   decision: "ENHANCE" | "KEEP";
   confidence: number;
-  /** Jev's distribution over the two labels; null for Gemini. */
+  /** Jev's holistic distribution over the two labels; null for Gemini. */
   probabilities: { ENHANCE: number; KEEP: number } | null;
+  /** Jev's probability for each visual defect; these decide its call. */
+  defects?: Record<string, number> | null;
+  policyVersion?: string;
   /** On a Jev run, Gemini's own call on the same image, for comparison. */
   shadow: {
     decider: "gemini";

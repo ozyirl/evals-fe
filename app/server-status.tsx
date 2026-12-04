@@ -1,20 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Pip } from "@/components/ui/panel";
 import { ping } from "@/lib/api";
 
 type State = "checking" | "up" | "down";
 
-const DOT = {
+const PIP = {
   checking: "bg-faint",
   up: "bg-keep",
   down: "bg-fail",
 } as const;
 
 const LABEL = {
-  checking: "Checking",
-  up: "Server up",
-  down: "Server down",
+  checking: "Checking API",
+  up: "API up",
+  down: "API down",
 } as const;
 
 /** Cheap liveness read on `/health`, so a dead API is obvious before a run. */
@@ -37,11 +38,14 @@ export function ServerStatus() {
 
   return (
     <span
-      className="hidden items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted sm:inline-flex"
-      title="GET /health"
+      role="status"
+      className="hidden items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint sm:inline-flex"
+      title="GET /health, every 20 seconds"
     >
-      <span className={`size-1.5 rounded-full ${DOT[state]}`} />
-      {LABEL[state]}
+      <Pip className={PIP[state]} />
+      <span className={state === "down" ? "text-fail" : undefined}>
+        {LABEL[state]}
+      </span>
     </span>
   );
 }

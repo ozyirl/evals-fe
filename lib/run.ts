@@ -66,7 +66,7 @@ export function fromResult(
 
 /**
  * Rebuilds a run from its persisted summary. Failed runs keep their error and
- * carry no assessment — they stay in history because a rejected URL or a model
+ * carry no assessment; they stay in history because a rejected URL or a model
  * error is a signal too.
  */
 export function fromRow(row: AssessmentRow): ViewRun {

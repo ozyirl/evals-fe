@@ -246,7 +246,7 @@ export function assessByUrl(
 
 export function assessByFile(token: string | null, file: File, runId?: string) {
   const form = new FormData();
-  // Field name must stay "file" — that is what FileInterceptor expects.
+  // Field name must stay "file": that is what FileInterceptor expects.
   form.append("file", file);
   if (runId) form.append("runId", runId);
   return apiFetch<ImageAssessmentResult>("/agent/assess-image/file", {

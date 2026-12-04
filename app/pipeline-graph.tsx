@@ -2,6 +2,12 @@
 
 import type { EvalSummary, FinalCheck, ImageQaResult } from "@/lib/api";
 import {
+  boxButtonClass,
+  Panel,
+  PanelHeader,
+  Pip,
+} from "@/components/ui/panel";
+import {
   formatMs,
   gateBranch,
   hopIteration,
@@ -12,69 +18,7 @@ import {
   type StageStatus,
 } from "@/lib/pipeline";
 import type { RunResult } from "@/lib/run";
-
-const STATUS_STYLE: Record<
-  StageStatus,
-  { card: string; dot: string; title: string }
-> = {
-  idle: {
-    card: "border-line bg-panel",
-    dot: "bg-faint",
-    title: "text-muted",
-  },
-  running: {
-    card: "border-brand/50 bg-brand/[.06]",
-    dot: "bg-brand node-running",
-    title: "text-text",
-  },
-  done: {
-    card: "border-line bg-raised",
-    dot: "bg-keep",
-    title: "text-text",
-  },
-  skipped: {
-    card: "border-dashed border-line-soft bg-panel",
-    dot: "bg-line",
-    title: "text-faint",
-  },
-  failed: {
-    card: "border-fail/60 bg-fail/[.07]",
-    dot: "bg-fail",
-    title: "text-text",
-  },
-  unbuilt: {
-    card: "border-dashed border-line-soft bg-transparent",
-    dot: "bg-transparent ring-1 ring-faint",
-    title: "text-faint",
-  },
-};
-
-const STATUS_TEXT: Record<StageStatus, string> = {
-  idle: "idle",
-  running: "running",
-  done: "",
-  skipped: "skipped",
-  failed: "failed",
-  unbuilt: "not built",
-};
-
-const LANES = [
-  {
-    pass: "first" as const,
-    label: "Pass 1",
-    note: "assess, gate, route, plan",
-  },
-  {
-    pass: "second" as const,
-    label: "Pass 2",
-    note: "generate, judge, retry, publish",
-  },
-  {
-    pass: "eval" as const,
-    label: "Eval layer",
-    note: "across your runs, not per run",
-  },
-];
+import { LoopDiagram, type StageView, type Taken } from "./loop-diagram";
 
 /**
  * The graph the server executes, with the cohort metrics that sit on top of
@@ -86,126 +30,89 @@ export function PipelineGraph({
   hops,
   result,
   summary = null,
+  index,
+  onOpenEval,
+  className,
 }: {
   statuses: Record<string, StageStatus>;
   hops: Hop[];
   result: RunResult | null;
   summary?: EvalSummary | null;
+  index?: number;
+  /** Opens the full eval report; the footer button is hidden without it. */
+  onOpenEval?: () => void;
+  className?: string;
 }) {
   const branch = gateBranch(hops);
+  const views: Record<string, StageView> = Object.fromEntries(
+    STAGES.map((stage) => [
+      stage.key,
+      {
+        status: statuses[stage.key] ?? "idle",
+        note: stageNote(stage, hops, branch, result, summary),
+        latency: stageLatency(hopsForStage(hops, stage)),
+      },
+    ]),
+  );
+  const taken: Taken = {
+    held: branch === "flag_for_review" || result?.outcome === "held_for_review",
+    keep:
+      result?.outcome === "published_original" ||
+      (result?.destination === "keep" && !result.needsReview),
+    rejected: result?.outcome === "rejected",
+  };
 
   return (
-    <section className="rounded-xl border border-line bg-panel">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <div>
-          <h2 className="text-sm font-semibold">Execution graph</h2>
-          <p className="text-xs text-faint">
-            LangGraph nodes, coloured from the run&apos;s own pipeline events.
-          </p>
-        </div>
+    <Panel className={className}>
+      <PanelHeader
+        title="Closed loop"
+        index={index}
+        label="Loop"
+        aside={
+          <span className="hidden font-mono text-[10px] text-faint lg:inline">
+            Coloured from this run&apos;s pipeline_events
+          </span>
+        }
+      />
+      <div className="px-3 pb-2 pt-3">
+        <LoopDiagram views={views} taken={taken} />
+      </div>
+      <footer className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-soft px-3 py-1.5">
         <Legend />
-      </div>
-
-      <div className="flex flex-col divide-y divide-line-soft">
-        {LANES.map((lane) => (
-          <div key={lane.pass} className="px-4 py-4">
-            <div className="mb-3 flex items-baseline gap-2">
-              <span className="text-xs font-semibold tracking-wide uppercase">
-                {lane.label}
-              </span>
-              <span className="text-xs text-faint">{lane.note}</span>
-            </div>
-            <div className="thin-scroll -mx-1 flex items-stretch gap-1 overflow-x-auto px-1 pb-2">
-              {STAGES.filter((stage) => stage.pass === lane.pass).map(
-                (stage, index, lanes) => (
-                  <div key={stage.key} className="flex items-stretch">
-                    <Node
-                      stage={stage}
-                      status={statuses[stage.key] ?? "idle"}
-                      note={stageNote(stage, hops, branch, result, summary)}
-                      latency={stageLatency(hopsForStage(hops, stage))}
-                    />
-                    {index < lanes.length - 1 && <Connector />}
-                  </div>
-                ),
-              )}
-            </div>
+        {onOpenEval && (
+          <div className="ml-auto flex min-w-0 items-center gap-3">
+            <EvalLine summary={summary} />
+            <button type="button" onClick={onOpenEval} className={boxButtonClass}>
+              View eval report
+            </button>
           </div>
-        ))}
-      </div>
-    </section>
+        )}
+      </footer>
+    </Panel>
   );
 }
 
-function Node({
-  stage,
-  status,
-  note,
-  latency,
-}: {
-  stage: Stage;
-  status: StageStatus;
-  note: string | null;
-  latency: string | null;
-}) {
-  const style = STATUS_STYLE[status];
-  const badge = STATUS_TEXT[status];
-
+function EvalLine({ summary }: { summary: EvalSummary | null }) {
+  if (!summary) {
+    return <span className="truncate font-mono text-[10.5px] text-faint">No eval summary</span>;
+  }
+  const { cohort, overall } = summary.passAtK;
+  const last = overall[overall.length - 1];
+  const { labelled, accuracy } = summary.confusion;
   return (
-    <article
-      className={`flex w-[196px] shrink-0 flex-col gap-2 rounded-lg border p-3 ${style.card}`}
-      title={stage.detail}
-    >
-      <div className="flex items-center gap-2">
-        <span className={`size-1.5 shrink-0 rounded-full ${style.dot}`} />
-        <span
-          className={`truncate text-[13px] font-medium ${style.title}`}
-        >
-          {stage.title}
-        </span>
-      </div>
-
-      <p className="line-clamp-2 text-[11px] leading-4 text-faint">
-        {stage.detail}
-      </p>
-
-      <div className="mt-auto flex flex-wrap items-center gap-1.5 text-[10px]">
-        {stage.agent && (
-          <span className="rounded border border-line px-1.5 py-0.5 font-mono text-muted">
-            {stage.agent}
-          </span>
-        )}
-        {latency && (
-          <span className="rounded bg-line-soft px-1.5 py-0.5 font-mono text-muted">
-            {latency}
-          </span>
-        )}
-        {badge && (
-          <span className="rounded px-1.5 py-0.5 font-mono text-faint">
-            {badge}
-          </span>
-        )}
-      </div>
-
-      {note && (
-        <p className="truncate border-t border-line-soft pt-2 font-mono text-[10px] text-muted">
-          {note}
-        </p>
-      )}
-    </article>
-  );
-}
-
-function Connector() {
-  return (
-    <div
-      aria-hidden
-      className="flex w-5 shrink-0 items-center justify-center text-faint"
-    >
-      <svg viewBox="0 0 16 8" className="w-4" fill="none" stroke="currentColor">
-        <path d="M0 4h13M10 1l3 3-3 3" strokeWidth="1" />
-      </svg>
-    </div>
+    <span className="hidden min-w-0 truncate font-mono text-[10.5px] text-faint sm:inline">
+      pass@k{" "}
+      <span className="text-text">
+        {cohort && last ? `${percent(last.rate)} by k=${last.k}` : "n/a"}
+      </span>{" "}
+      · n={cohort}
+      <span className="px-2 text-line">|</span>
+      accuracy{" "}
+      <span className="text-text">
+        {labelled && accuracy !== null ? percent(accuracy) : "n/a"}
+      </span>{" "}
+      · n={labelled}
+    </span>
   );
 }
 
@@ -214,15 +121,15 @@ function Legend() {
     ["bg-keep", "ran"],
     ["bg-brand", "running"],
     ["bg-fail", "failed"],
-    ["bg-line", "skipped branch"],
-    ["bg-faint", "idle"],
+    ["bg-line", "skipped"],
+    ["bg-faint/50", "idle"],
   ] as const;
 
   return (
-    <ul className="flex flex-wrap items-center gap-3 text-[11px] text-faint">
-      {items.map(([dot, label]) => (
+    <ul className="hidden flex-wrap items-center gap-3 text-[11px] text-faint md:flex">
+      {items.map(([pip, label]) => (
         <li key={label} className="flex items-center gap-1.5">
-          <span className={`size-1.5 rounded-full ${dot}`} />
+          <Pip className={pip} />
           {label}
         </li>
       ))}
@@ -281,9 +188,9 @@ function stageNote(
         : null;
     case "gate":
       if (!branch) return null;
-      return branch === "flag_for_review" ? "flagged for human" : "auto-labelled";
+      return branch === "flag_for_review" ? "held for human" : "auto-labelled";
     case "route":
-      return result ? `→ ${result.destination}` : null;
+      return result ? `to ${result.destination}` : null;
     case "prompt": {
       const edits = result?.enhancementPrompt?.edits.length;
       return edits ? `${edits} edit${edits === 1 ? "" : "s"}` : null;
@@ -336,7 +243,7 @@ function stageNote(
             : latest?.status === "completed"
               ? String(latest.metadata.kind ?? "")
               : "";
-      return kind ? `→ published ${kind}` : null;
+      return kind ? `published ${kind}` : null;
     }
     case "passk": {
       if (!summary) return null;
@@ -349,7 +256,7 @@ function stageNote(
       if (!summary) return null;
       const { labelled, accuracy } = summary.confusion;
       if (!labelled || accuracy === null) return "no human labels yet";
-      return `${percent(accuracy)} accuracy · n=${labelled}`;
+      return `${percent(accuracy)} acc · n=${labelled}`;
     }
     default:
       return null;

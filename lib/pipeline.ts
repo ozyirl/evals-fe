@@ -38,7 +38,7 @@ export const STAGES: Stage[] = [
   {
     key: "resolve",
     step: "resolve_image",
-    title: "Resolve image",
+    title: "Input",
     detail: "Fetch the URL or take the uploaded bytes; validate type and size.",
     pass: "first",
     built: true,
@@ -46,7 +46,7 @@ export const STAGES: Stage[] = [
   {
     key: "assess",
     step: "assess_quality",
-    title: "Quality assessment",
+    title: "Quality understanding",
     agent: "Agent 1",
     detail:
       "Gemini scores lighting, sharpness, composition, background and color, then decides ENHANCE or KEEP.",
@@ -74,7 +74,7 @@ export const STAGES: Stage[] = [
   {
     key: "prompt",
     step: "prepare_prompt",
-    title: "Prompt generation",
+    title: "Prompting",
     agent: "Agent 2",
     detail:
       "Turns the assessment into structured edit instructions: what to change, what to preserve, what to avoid.",
@@ -87,7 +87,7 @@ export const STAGES: Stage[] = [
     step: "persist_assessment",
     title: "Logger",
     detail:
-      "Writes the run summary and every hop — latency, model, structured output — to Postgres.",
+      "Writes the run summary and every hop (latency, model, structured output) to Postgres.",
     pass: "first",
     built: true,
   },
@@ -115,7 +115,7 @@ export const STAGES: Stage[] = [
   {
     key: "retry",
     step: "revise_prompt",
-    title: "Retry loop",
+    title: "Retry",
     detail:
       "Feed a failed verdict back into prompting and try again, up to k attempts.",
     pass: "second",
@@ -125,9 +125,9 @@ export const STAGES: Stage[] = [
   {
     key: "post",
     step: "post_process",
-    title: "Post-process & final QA",
+    title: "Last QA",
     detail:
-      "Normalise the accepted candidate and run the last deterministic checks before it is allowed out.",
+      "Post-process the accepted candidate, then run the last deterministic checks before it is allowed out.",
     pass: "second",
     built: true,
     conditional: true,
@@ -135,7 +135,7 @@ export const STAGES: Stage[] = [
   {
     key: "publish",
     step: "publish",
-    title: "Publish",
+    title: "Output",
     detail:
       "Hand the approved image to the catalogue: the enhanced one, or the original when it was kept.",
     pass: "second",
@@ -321,7 +321,7 @@ export function stepLabel(step: string): string {
 }
 
 export function formatMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return "—";
+  if (ms === null || ms === undefined) return "–";
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)}s`;
 }

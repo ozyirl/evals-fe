@@ -8,6 +8,8 @@ import {
   primaryButtonClass,
   Segmented,
 } from "@/components/ui/panel";
+import type { Decider } from "@/lib/api";
+import { DECIDER_LABEL } from "@/lib/qa";
 import { cn } from "@/lib/utils";
 
 /** Mirrors MAX_IMAGE_BYTES and SUPPORTED_IMAGE_TYPES on the server. */
@@ -29,10 +31,17 @@ export function SourcePanel({
   running,
   onRun,
   index,
+  decider,
+  deciders,
+  onDecider,
 }: {
   running: boolean;
   onRun: (input: RunInput) => void;
   index?: number;
+  decider: Decider;
+  /** What the server can run; Jev is missing without a TypeSafe key there. */
+  deciders: Decider[];
+  onDecider: (decider: Decider) => void;
 }) {
   const [mode, setMode] = useState<Mode>("url");
   const [imageUrl, setImageUrl] = useState("");
@@ -188,6 +197,29 @@ export function SourcePanel({
             {invalid}
           </p>
         )}
+
+        <div className="mt-1 flex items-center justify-between gap-2 border-t border-line-soft pt-2.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+            Decider
+          </span>
+          <Segmented
+            label="Decider for the gate and QA"
+            value={decider}
+            options={deciders.map((value) => ({
+              value,
+              label: DECIDER_LABEL[value],
+            }))}
+            onChange={onDecider}
+            disabled={running}
+          />
+        </div>
+        <p className="text-[11px] leading-4 text-faint">
+          {decider === "jev"
+            ? "Jev makes the gate and QA calls. Gemini still assesses, writes the notes and calls the same image in shadow, for the head-to-head."
+            : deciders.includes("jev")
+              ? "Gemini makes the gate and QA calls."
+              : "Gemini makes the gate and QA calls. Jev needs TYPESAFE_API_KEY on the server."}
+        </p>
       </div>
 
       <footer className="border-t border-line-soft p-3">

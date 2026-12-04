@@ -1,7 +1,9 @@
 "use client";
 
 import type { AssessmentRow, RunOutcome } from "@/lib/api";
+import { Panel, PanelHeader } from "@/components/ui/panel";
 import { rowTitle } from "@/lib/run";
+import { cn } from "@/lib/utils";
 import { TimeAgo } from "./time-ago";
 
 const OUTCOME_SHORT: Record<RunOutcome, { text: string; tone: string }> = {
@@ -15,18 +17,22 @@ const OUTCOME_SHORT: Record<RunOutcome, { text: string; tone: string }> = {
 /**
  * Persisted runs for the signed-in user. The tallies are plain descriptive
  * counts over the rows listed here; the labelled eval (pass@k, confusion
- * matrix) lives in the eval panel.
+ * matrix) lives in the eval report.
  */
 export function RunHistory({
   rows,
   activeRunId,
   loading,
   onSelect,
+  index,
+  className,
 }: {
   rows: AssessmentRow[];
   activeRunId: string | null;
   loading: boolean;
   onSelect: (row: AssessmentRow) => void;
+  index?: number;
+  className?: string;
 }) {
   const tally = {
     enhance: rows.filter((row) => row.label === "ENHANCE").length,
@@ -36,95 +42,106 @@ export function RunHistory({
   };
 
   return (
-    <section className="flex min-h-0 flex-col rounded-xl border border-line bg-panel">
-      <div className="border-b border-line px-4 py-3">
-        <h2 className="text-sm font-semibold">Runs</h2>
-        <p className="text-xs text-faint">
-          {rows.length} logged{loading ? " · refreshing" : ""}
-        </p>
-        {rows.length > 0 && (
-          <ul className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
-            <Tally tone="text-enhance" value={tally.enhance} label="enhance" />
-            <Tally tone="text-keep" value={tally.keep} label="keep" />
-            <Tally tone="text-review" value={tally.review} label="review" />
-            <Tally tone="text-fail" value={tally.failed} label="failed" />
-          </ul>
-        )}
-      </div>
+    <Panel className={cn("min-h-0", className)}>
+      <PanelHeader
+        title="Runs"
+        index={index}
+        label="Runs"
+        aside={
+          <span className="font-mono text-[10.5px] text-faint" aria-live="polite">
+            {loading ? "refreshing" : `${rows.length} logged`}
+          </span>
+        }
+      />
 
-      <div className="thin-scroll flex-1 overflow-y-auto">
+      {rows.length > 0 && (
+        <ul className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 border-b border-line-soft px-3 py-1.5 text-[11px]">
+          <Tally tone="text-enhance" value={tally.enhance} label="enhance" />
+          <Tally tone="text-keep" value={tally.keep} label="keep" />
+          <Tally tone="text-review" value={tally.review} label="review" />
+          <Tally tone="text-fail" value={tally.failed} label="failed" />
+        </ul>
+      )}
+
+      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
         {rows.length === 0 && !loading && (
-          <p className="px-4 py-6 text-xs text-faint">
-            Nothing yet. Your runs land here as soon as one completes.
+          <p className="px-3 py-6 text-[12px] leading-5 text-faint">
+            No runs yet. Each run lands here as soon as it finishes, including
+            the ones that fail.
           </p>
         )}
+        {rows.length === 0 && loading && (
+          <p className="px-3 py-6 text-[12px] text-faint">Loading runs…</p>
+        )}
         <ol className="flex flex-col">
-          {rows.map((row) => (
-            <li key={row.id}>
-              <button
-                type="button"
-                onClick={() => onSelect(row)}
-                className={`flex w-full flex-col gap-1.5 border-b border-line-soft px-4 py-3 text-left transition-colors hover:bg-raised ${
-                  row.id === activeRunId ? "bg-raised" : ""
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      row.status === "failed"
-                        ? "bg-fail/15 text-fail"
-                        : row.label === "ENHANCE"
-                          ? "bg-enhance/15 text-enhance"
-                          : "bg-keep/15 text-keep"
-                    }`}
-                  >
-                    {row.status === "failed" ? "FAILED" : row.label}
-                  </span>
-                  <span className="truncate text-[12px] text-muted">
-                    {rowTitle(row)}
-                  </span>
-                </span>
-
-                <span className="flex items-center gap-2 font-mono text-[10px] text-faint">
-                  <span>{row.source}</span>
-                  {row.confidence !== null && (
-                    <span>{row.confidence.toFixed(2)} conf</span>
+          {rows.map((row) => {
+            const active = row.id === activeRunId;
+            return (
+              <li key={row.id} className="border-b border-line-soft">
+                <button
+                  type="button"
+                  aria-current={active ? "true" : undefined}
+                  onClick={() => onSelect(row)}
+                  className={cn(
+                    "flex w-full flex-col gap-1 px-3 py-2 text-left transition-colors",
+                    active
+                      ? "bg-brand/[.07] ring-1 ring-inset ring-brand/50"
+                      : "hover:bg-raised active:bg-line-soft",
                   )}
-                  {row.outcome ? (
-                    <span className={OUTCOME_SHORT[row.outcome].tone}>
-                      {OUTCOME_SHORT[row.outcome].text}
-                    </span>
-                  ) : (
-                    row.needsReview && (
-                      <span className="text-review">review</span>
-                    )
-                  )}
-                  {row.humanLabel && (
+                >
+                  <span className="flex items-center gap-2">
                     <span
-                      className={
-                        row.humanLabel === row.label
-                          ? "text-muted"
-                          : "text-fail"
-                      }
-                      title={`Human label: ${row.humanLabel}${
-                        row.label && row.humanLabel !== row.label
-                          ? " — disagrees with the agent"
-                          : ""
-                      }`}
+                      className={cn(
+                        "shrink-0 rounded-[3px] px-1 py-px font-mono text-[9.5px] font-medium",
+                        row.status === "failed"
+                          ? "bg-fail/15 text-fail"
+                          : row.label === "ENHANCE"
+                            ? "bg-enhance/15 text-enhance"
+                            : "bg-keep/15 text-keep",
+                      )}
                     >
-                      human {row.humanLabel.toLowerCase()}
+                      {row.status === "failed" ? "FAILED" : row.label}
                     </span>
-                  )}
-                  <span className="ml-auto">
-                    <TimeAgo iso={row.createdAt} />
+                    <span className="truncate text-[12px] text-text">
+                      {rowTitle(row)}
+                    </span>
                   </span>
-                </span>
-              </button>
-            </li>
-          ))}
+
+                  <span className="flex items-center gap-2 font-mono text-[10px] text-faint">
+                    <span>{row.source}</span>
+                    {row.confidence !== null && (
+                      <span>{row.confidence.toFixed(2)} conf</span>
+                    )}
+                    {row.outcome ? (
+                      <span className={OUTCOME_SHORT[row.outcome].tone}>
+                        {OUTCOME_SHORT[row.outcome].text}
+                      </span>
+                    ) : (
+                      row.needsReview && <span className="text-review">review</span>
+                    )}
+                    {row.humanLabel && (
+                      <span
+                        className={row.humanLabel === row.label ? "text-muted" : "text-fail"}
+                        title={`Human label: ${row.humanLabel}${
+                          row.label && row.humanLabel !== row.label
+                            ? ", disagrees with the agent"
+                            : ""
+                        }`}
+                      >
+                        human {row.humanLabel.toLowerCase()}
+                      </span>
+                    )}
+                    <span className="ml-auto shrink-0">
+                      <TimeAgo iso={row.createdAt} />
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ol>
       </div>
-    </section>
+    </Panel>
   );
 }
 
@@ -139,7 +156,7 @@ function Tally({
 }) {
   return (
     <li className="flex items-center gap-1">
-      <span className={`font-mono ${tone}`}>{value}</span>
+      <span className={cn("font-mono tabular-nums", tone)}>{value}</span>
       <span className="text-faint">{label}</span>
     </li>
   );

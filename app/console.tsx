@@ -15,18 +15,15 @@ import {
 } from "@/lib/api";
 import { stageStatuses, toHops, type RunPhase } from "@/lib/pipeline";
 import { fromResult, fromRow, type ViewRun } from "@/lib/run";
-import { AssessmentPanel } from "./assessment-panel";
-import { EnhancementPanel } from "./enhancement-panel";
 import { EvalPanel } from "./eval-panel";
-import { HopTimeline } from "./hop-timeline";
+import { Sheet } from "./eval-sheet";
 import { PipelineGraph } from "./pipeline-graph";
+import { RunDetail, type HumanLabel, type RunTab } from "./run-detail";
 import { RunHistory } from "./run-history";
 import { SourcePanel, type RunInput } from "./source-panel";
 
 /** How often the hop log is re-read while a run is in flight. */
 const POLL_MS = 1500;
-
-type HumanLabel = "ENHANCE" | "KEEP";
 
 export function Console({
   initialRuns,
@@ -46,6 +43,8 @@ export function Console({
   const [summary, setSummary] = useState<EvalSummary | null>(initialSummary);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [labelPending, setLabelPending] = useState(false);
+  const [tab, setTab] = useState<RunTab>("decision");
+  const [evalOpen, setEvalOpen] = useState(false);
   // The live poll for the run in flight; flipping `cancelled` ends its loop.
   const poll = useRef<{ cancelled: boolean } | null>(null);
 
@@ -136,7 +135,7 @@ export function Console({
         const next = await getEvalSummary(await getToken());
         if (active) setSummary(next);
       } catch {
-        // The panel says so; the next run or label retries.
+        // The eval report says so; the next run or label retries.
       }
     };
     void load();
@@ -152,6 +151,8 @@ export function Console({
     setError(null);
     setEvents([]);
     setRun(null);
+    // While the run is in flight the hop log is the only thing with content.
+    setTab("hops");
     startPolling(runId);
 
     try {
@@ -165,6 +166,7 @@ export function Console({
       const view = fromResult(result, input.kind, input.preview, input.title, null);
       setRun(view);
       setPhase("finished");
+      setTab("decision");
 
       const [rows] = await Promise.all([
         refreshHistory(),
@@ -251,181 +253,57 @@ export function Console({
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-5 py-6 sm:px-8">
-      <Coverage />
-
-      <PipelineGraph
-        statuses={statuses}
-        hops={hops}
-        result={run?.result ?? null}
-        summary={summary}
-      />
-
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <SourcePanel running={phase === "running"} onRun={start} />
-
-          {error && (
-            <p className="rounded-xl border border-fail/40 bg-fail/[.06] px-4 py-3 text-sm text-fail">
-              {error}
-            </p>
-          )}
-
-          {run && (
-            <RunHeader
-              run={run}
-              pending={labelPending}
-              onLabel={(next) => label(run.runId, next)}
-            />
-          )}
-          {run && <AssessmentPanel run={run} />}
-          {run && <EnhancementPanel run={run} />}
-
-          {!run && phase === "running" && (
-            <p className="rounded-xl border border-dashed border-line-soft px-4 py-10 text-center text-sm text-faint">
-              Running. The graph and the hop log follow the server as each node
-              reports — a run that enters the retry loop can take a minute.
-            </p>
-          )}
-
-          {!run && phase !== "running" && (
-            <p className="rounded-xl border border-dashed border-line-soft px-4 py-10 text-center text-sm text-faint">
-              Run an image, or pick one of your earlier runs, to fill the graph.
-            </p>
-          )}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-[73px] lg:max-h-[calc(100vh-97px)]">
+    <>
+      {/* From xl the console fits the viewport and each panel scrolls inside;
+          below it the columns stack and the page scrolls. */}
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-3 p-3 xl:h-[calc(100dvh-44px)] xl:flex-none xl:grid-cols-[300px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-3">
+          <SourcePanel index={1} running={phase === "running"} onRun={start} />
           <RunHistory
+            index={2}
+            className="h-[360px] xl:h-auto xl:flex-1"
             rows={history}
             activeRunId={run?.runId ?? null}
             loading={historyLoading}
             onSelect={select}
           />
-          <div className="flex min-h-0 flex-1 flex-col">
-            <HopTimeline hops={hops} loading={eventsLoading} />
-          </div>
+        </div>
+
+        <div className="flex min-h-0 min-w-0 flex-col gap-3">
+          <PipelineGraph
+            index={3}
+            className="shrink-0"
+            statuses={statuses}
+            hops={hops}
+            result={run?.result ?? null}
+            summary={summary}
+            onOpenEval={() => setEvalOpen(true)}
+          />
+          <RunDetail
+            index={4}
+            className="h-[560px] xl:h-auto xl:flex-1"
+            run={run}
+            phase={phase}
+            hops={hops}
+            eventsLoading={eventsLoading}
+            error={error}
+            tab={tab}
+            onTab={setTab}
+            labelPending={labelPending}
+            onLabel={(next) => run && label(run.runId, next)}
+          />
         </div>
       </div>
 
-      <EvalPanel summary={summary} loading={summaryLoading} />
-    </div>
-  );
-}
-
-/** What each half of the loop does, in the order a photo meets it. */
-function Coverage() {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div className="rounded-xl border border-line bg-panel p-4">
-        <p className="flex items-center gap-2 text-xs font-semibold">
-          <span className="size-1.5 rounded-full bg-keep" />
-          Pass 1 — decide
-        </p>
-        <p className="mt-1.5 text-[13px] leading-5 text-muted">
-          The quality agent scores the photo, a confidence gate at 0.6 holds
-          unsure calls for a person, the router dispatches, and the prompting
-          agent writes structured edit instructions. Every hop is logged.
-        </p>
-      </div>
-      <div className="rounded-xl border border-line bg-panel p-4">
-        <p className="flex items-center gap-2 text-xs font-semibold">
-          <span className="size-1.5 rounded-full bg-brand" />
-          Pass 2 — act, judge, score
-        </p>
-        <p className="mt-1.5 text-[13px] leading-5 text-muted">
-          The enhancer generates a candidate, an LLM judge scores it against
-          the original, and a failed verdict feeds back into the prompt for up
-          to k attempts. Only a candidate that clears every threshold and the
-          final check is published. pass@k and a confusion matrix against your
-          labels score the loop across runs.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function RunHeader({
-  run,
-  pending,
-  onLabel,
-}: {
-  run: ViewRun;
-  pending: boolean;
-  onLabel: (label: HumanLabel | null) => void;
-}) {
-  const agent = run.result?.label ?? null;
-
-  return (
-    <section className="flex flex-wrap items-center gap-4 rounded-xl border border-line bg-panel p-4">
-      {run.preview ? (
-        // Remote merchant URLs and local blobs both land here; next/image would
-        // need remotePatterns for every host a user pastes.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={run.preview}
-          alt=""
-          className="size-16 shrink-0 rounded-lg border border-line object-cover"
-        />
-      ) : (
-        <span className="grid size-16 shrink-0 place-items-center rounded-lg border border-dashed border-line text-[10px] text-faint">
-          no preview
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{run.title}</p>
-        <p className="truncate font-mono text-[11px] text-faint">
-          run {run.runId}
-        </p>
-      </div>
-
-      {/* Only a run with an agent decision can be scored against a label. */}
-      {agent && (
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-faint">Human label</span>
-            <div className="flex rounded-lg border border-line p-0.5 text-[11px]">
-              {(["ENHANCE", "KEEP"] as const).map((value) => {
-                const active = run.humanLabel === value;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    disabled={pending}
-                    aria-pressed={active}
-                    title={
-                      active
-                        ? "Click again to clear the label"
-                        : `Mark that this photo should be ${value === "ENHANCE" ? "enhanced" : "kept"}`
-                    }
-                    onClick={() => onLabel(active ? null : value)}
-                    className={`rounded-md px-2.5 py-1 font-semibold tracking-wide transition-colors disabled:opacity-50 ${
-                      active
-                        ? value === "ENHANCE"
-                          ? "bg-enhance/15 text-enhance"
-                          : "bg-keep/15 text-keep"
-                        : "text-faint hover:text-muted"
-                    }`}
-                  >
-                    {value}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <p className="font-mono text-[10px] text-faint">
-            {run.humanLabel === null ? (
-              "unlabelled · not in the confusion matrix"
-            ) : run.humanLabel === agent ? (
-              <span className="text-keep">agrees with the agent</span>
-            ) : (
-              <span className="text-fail">
-                disagrees · agent said {agent}
-              </span>
-            )}
-          </p>
-        </div>
-      )}
-    </section>
+      <Sheet
+        open={evalOpen}
+        onClose={() => setEvalOpen(false)}
+        title="Eval report"
+        index={5}
+        label="Eval"
+      >
+        <EvalPanel summary={summary} loading={summaryLoading} />
+      </Sheet>
+    </>
   );
 }

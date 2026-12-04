@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { AssessmentScores, EnhancementPrompt } from "@/lib/api";
+import { boxButtonClass } from "@/components/ui/panel";
 import { formatMs } from "@/lib/pipeline";
 import type { ViewRun } from "@/lib/run";
+import { cn } from "@/lib/utils";
 import { TimeAgo } from "./time-ago";
 
 const SCORE_LABELS: [keyof AssessmentScores, string][] = [
@@ -24,19 +26,31 @@ const PRIORITY_STYLE = {
   low: "border-line text-muted",
 } as const;
 
+/** Mono section label used inside the run tabs. */
+export function Label({ children }: { children: ReactNode }) {
+  return (
+    <h3 className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+      {children}
+    </h3>
+  );
+}
+
+/** The first pass for one run: Agent 1's scores and decision, and Agent 2's plan. */
 export function AssessmentPanel({ run }: { run: ViewRun }) {
   if (!run.result) {
     return (
-      <section className="rounded-xl border border-fail/40 bg-fail/[.06] p-4">
-        <h2 className="text-sm font-semibold">Run failed</h2>
-        <p className="mt-1 text-sm text-muted">
-          {run.errorMessage ?? "The pipeline did not produce an assessment."}
-        </p>
-        <p className="mt-3 font-mono text-[11px] text-faint">
-          Failed runs stay in history on purpose — a rejected URL or a model
-          error is an eval signal, not something to drop.
-        </p>
-      </section>
+      <div className="p-3">
+        <div className="rounded-[4px] border border-fail/40 bg-fail/[.06] p-3">
+          <p className="text-[13px] font-medium text-fail">Run failed</p>
+          <p className="mt-1 text-[13px] text-muted">
+            {run.errorMessage ?? "The pipeline did not produce an assessment."}
+          </p>
+          <p className="mt-2 text-[11.5px] leading-5 text-faint">
+            Failed runs stay in history on purpose: a rejected URL or a model
+            error is an eval signal, not something to drop.
+          </p>
+        </div>
+      </div>
     );
   }
 
@@ -44,26 +58,23 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
     run.result;
 
   return (
-    <section className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-4">
+    <div className="flex flex-col gap-4 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className={`rounded-md px-2.5 py-1 text-xs font-semibold tracking-wide ${
-            label === "ENHANCE"
-              ? "bg-enhance/15 text-enhance"
-              : "bg-keep/15 text-keep"
-          }`}
+          className={cn(
+            "rounded-[3px] px-1.5 py-0.5 font-mono text-[11px] font-medium",
+            label === "ENHANCE" ? "bg-enhance/15 text-enhance" : "bg-keep/15 text-keep",
+          )}
         >
           {label}
         </span>
-        <span className="rounded-md border border-line px-2 py-1 font-mono text-[11px] text-muted">
-          routed → {destination}
-        </span>
+        <span className="font-mono text-[11px] text-muted">routed to {destination}</span>
         {needsReview && (
-          <span className="rounded-md bg-review/15 px-2 py-1 text-[11px] font-medium text-review">
+          <span className="rounded-[3px] bg-review/15 px-1.5 py-0.5 text-[11px] font-medium text-review">
             Needs human review
           </span>
         )}
-        <span className="ml-auto flex items-center gap-1.5 font-mono text-[11px] text-faint">
+        <span className="ml-auto flex items-center gap-1.5 font-mono text-[10.5px] text-faint">
           <span>{run.model ?? "gemini"}</span>
           {run.latencyMs ? <span>· {formatMs(run.latencyMs)}</span> : null}
           {run.createdAt && (
@@ -77,21 +88,26 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
 
       <Confidence value={assessment.confidence} />
 
-      <p className="text-sm leading-6 text-muted">{assessment.reason}</p>
+      <p className="text-[13px] leading-6 text-muted">{assessment.reason}</p>
 
-      <div className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
-        {SCORE_LABELS.map(([key, label]) => (
-          <ScoreBar key={key} label={label} value={assessment.scores[key]} />
-        ))}
-      </div>
+      <section className="flex flex-col gap-2">
+        <Label>Agent 1 · quality scores</Label>
+        <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+          {SCORE_LABELS.map(([key, name]) => (
+            <ScoreBar key={key} label={name} value={assessment.scores[key]} />
+          ))}
+        </div>
+      </section>
 
       {assessment.issues.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-faint">Issues</span>
+          <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+            Issues
+          </span>
           {assessment.issues.map((issue) => (
             <span
               key={issue}
-              className="rounded-md border border-line px-2 py-0.5 text-[11px] text-muted"
+              className="rounded-[3px] border border-line px-1.5 py-0.5 text-[11px] text-muted"
             >
               {issue}
             </span>
@@ -100,14 +116,14 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
       )}
 
       {enhancementPrompt ? (
-        <Prompt prompt={enhancementPrompt} />
+        <Prompt prompt={enhancementPrompt} title="Agent 2 · enhancement prompt" />
       ) : (
-        <p className="rounded-lg border border-dashed border-line-soft px-3 py-2 text-[11px] text-faint">
-          No enhancement prompt — the prompting agent only runs for images
+        <p className="rounded-[4px] border border-dashed border-line px-3 py-2 text-[11.5px] text-faint">
+          No enhancement prompt. The prompting agent only runs for images
           routed to enhancement.
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -118,22 +134,22 @@ function Confidence({ value }: { value: number }) {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between text-[11px]">
-        <span className="text-faint">Confidence</span>
-        <span
-          className={`font-mono ${flagged ? "text-review" : "text-muted"}`}
-        >
+        <span className="text-faint">
+          Confidence <span className="font-mono">· gate at {REVIEW_THRESHOLD}</span>
+        </span>
+        <span className={cn("font-mono tabular-nums", flagged ? "text-review" : "text-text")}>
           {value.toFixed(2)}
         </span>
       </div>
-      <div className="relative h-1.5 rounded-full bg-line-soft">
+      <div className="relative h-1.5 bg-line-soft">
         <div
-          className={`h-full rounded-full ${flagged ? "bg-review" : "bg-keep"}`}
+          className={cn("h-full", flagged ? "bg-review" : "bg-keep")}
           style={{ width: `${Math.min(100, Math.max(0, value * 100))}%` }}
         />
         <span
-          className="absolute top-[-3px] h-[12px] w-px bg-faint"
+          aria-hidden
+          className="absolute -top-[3px] h-3 w-px bg-muted"
           style={{ left: `${REVIEW_THRESHOLD * 100}%` }}
-          title="Review threshold (0.6)"
         />
       </div>
     </div>
@@ -141,19 +157,15 @@ function Confidence({ value }: { value: number }) {
 }
 
 function ScoreBar({ label, value }: { label: string; value: number }) {
-  const tone =
-    value >= 8 ? "bg-keep" : value >= 5 ? "bg-enhance" : "bg-fail";
+  const tone = value >= 8 ? "bg-keep" : value >= 5 ? "bg-enhance" : "bg-fail";
 
   return (
     <div className="flex items-center gap-3">
-      <span className="w-20 shrink-0 text-[11px] text-faint">{label}</span>
-      <div className="h-1.5 flex-1 rounded-full bg-line-soft">
-        <div
-          className={`h-full rounded-full ${tone}`}
-          style={{ width: `${(value / 10) * 100}%` }}
-        />
+      <span className="w-20 shrink-0 text-[11.5px] text-faint">{label}</span>
+      <div className="h-1.5 flex-1 bg-line-soft">
+        <div className={cn("h-full", tone)} style={{ width: `${(value / 10) * 100}%` }} />
       </div>
-      <span className="w-8 shrink-0 text-right font-mono text-[11px] text-muted">
+      <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted">
         {value}/10
       </span>
     </div>
@@ -171,42 +183,40 @@ export function Prompt({
   const [raw, setRaw] = useState(false);
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-line bg-raised p-3">
+    <section className="flex flex-col gap-3 rounded-[4px] border border-line bg-raised p-3">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-xs font-semibold">{title}</h3>
+        <Label>{title}</Label>
         <button
           type="button"
+          aria-pressed={raw}
           onClick={() => setRaw((value) => !value)}
-          className="rounded border border-line px-2 py-0.5 text-[11px] text-muted transition-colors hover:bg-line-soft"
+          className={boxButtonClass}
         >
           {raw ? "Readable" : "Raw JSON"}
         </button>
       </div>
 
       {raw ? (
-        <pre className="thin-scroll max-h-72 overflow-auto rounded bg-ink p-3 font-mono text-[11px] leading-5 text-muted">
+        <pre className="thin-scroll max-h-72 overflow-auto rounded-[3px] bg-ink p-3 font-mono text-[11px] leading-5 text-muted">
           {JSON.stringify(prompt, null, 2)}
         </pre>
       ) : (
         <>
-          <p className="text-sm leading-6 text-text">{prompt.prompt}</p>
+          <p className="text-[13px] leading-6 text-text">{prompt.prompt}</p>
 
           <ul className="flex flex-col gap-1.5">
             {prompt.edits.map((edit) => (
-              <li
-                key={`${edit.issue}-${edit.instruction}`}
-                className="flex items-start gap-2 text-[12px]"
-              >
+              <li key={`${edit.issue}-${edit.instruction}`} className="flex items-start gap-2 text-[12px]">
                 <span
-                  className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                    PRIORITY_STYLE[edit.priority]
-                  }`}
+                  className={cn(
+                    "mt-0.5 w-14 shrink-0 rounded-[3px] border px-1 py-px text-center font-mono text-[10px]",
+                    PRIORITY_STYLE[edit.priority],
+                  )}
                 >
                   {edit.priority}
                 </span>
                 <span className="text-muted">
-                  <span className="text-text">{edit.issue}</span> —{" "}
-                  {edit.instruction}
+                  <span className="text-text">{edit.issue}:</span> {edit.instruction}
                 </span>
               </li>
             ))}
@@ -228,6 +238,6 @@ export function Prompt({
           </div>
         </>
       )}
-    </div>
+    </section>
   );
 }

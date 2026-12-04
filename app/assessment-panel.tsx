@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { AssessmentScores, EnhancementPrompt } from "@/lib/api";
+import type { AssessmentScores, EnhancementPrompt, GateRecord } from "@/lib/api";
 import { boxButtonClass } from "@/components/ui/panel";
 import { formatMs } from "@/lib/pipeline";
 import type { ViewRun } from "@/lib/run";
@@ -54,8 +54,9 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
     );
   }
 
-  const { assessment, label, needsReview, destination, enhancementPrompt } =
+  const { assessment, label, needsReview, destination, enhancementPrompt, gate } =
     run.result;
+  const jevRun = gate?.decider === "jev";
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -75,6 +76,11 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
           </span>
         )}
         <span className="ml-auto flex items-center gap-1.5 font-mono text-[10.5px] text-faint">
+          {jevRun && (
+            <span className="rounded-[3px] border border-brand/40 px-1 text-brand">
+              JEV
+            </span>
+          )}
           <span>{run.model ?? "gemini"}</span>
           {run.latencyMs ? <span>· {formatMs(run.latencyMs)}</span> : null}
           {run.createdAt && (
@@ -88,7 +94,16 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
 
       <Confidence value={assessment.confidence} />
 
-      <p className="text-[13px] leading-6 text-muted">{assessment.reason}</p>
+      {jevRun && gate?.shadow && <GateCompare gate={gate} />}
+
+      <p className="text-[13px] leading-6 text-muted">
+        {jevRun && (
+          <span className="mr-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+            Gemini&apos;s notes
+          </span>
+        )}
+        {assessment.reason}
+      </p>
 
       <section className="flex flex-col gap-2">
         <Label>Agent 1 · quality scores</Label>
@@ -124,6 +139,41 @@ export function AssessmentPanel({ run }: { run: ViewRun }) {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * On a Jev run, Jev's call beside the one Gemini made on the same image. The
+ * pair is what the head-to-head in the eval report scores.
+ */
+function GateCompare({ gate }: { gate: GateRecord }) {
+  const shadow = gate.shadow!;
+  const agree = shadow.decision === gate.decision;
+  return (
+    <section className="flex flex-col gap-1.5">
+      <Label>Gate call · Jev decides, Gemini shadows</Label>
+      <div className="grid grid-cols-2 overflow-hidden rounded-[4px] border border-line text-[12px]">
+        <div className="flex flex-col gap-0.5 p-2">
+          <span className="font-mono text-[10px] text-faint">Jev · acted on</span>
+          <span className="font-mono text-text">{gate.decision}</span>
+          {gate.probabilities && (
+            <span className="font-mono text-[10.5px] tabular-nums text-muted">
+              P(enhance) {gate.probabilities.ENHANCE.toFixed(2)} · conf{" "}
+              {gate.confidence.toFixed(2)}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-col gap-0.5 border-l border-line p-2">
+          <span className="font-mono text-[10px] text-faint">Gemini · shadow</span>
+          <span className={cn("font-mono", agree ? "text-text" : "text-review")}>
+            {shadow.decision}
+          </span>
+          <span className="font-mono text-[10.5px] tabular-nums text-muted">
+            conf {shadow.confidence.toFixed(2)} · {agree ? "agrees" : "disagrees"}
+          </span>
+        </div>
+      </div>
+    </section>
   );
 }
 

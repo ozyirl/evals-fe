@@ -109,6 +109,7 @@ export function RunHistory({
 
                   <span className="flex items-center gap-2 font-mono text-[10px] text-faint">
                     <span>{row.source}</span>
+                    {row.decider === "jev" && <span className="text-brand">jev</span>}
                     {row.confidence !== null && (
                       <span>{row.confidence.toFixed(2)} conf</span>
                     )}

@@ -1,8 +1,10 @@
 @import "tailwindcss";
 
 /*
- * One committed dark console theme. The app is an eval surface, not a content
- * site, so the palette is fixed rather than following the OS.
+ * One committed dark console theme. The app is an internal eval surface that
+ * sits next to model logs and image previews, so the palette is fixed rather
+ * than following the OS. Orange is the single accent (food photography, warm);
+ * green, amber, violet and rose are status colours only.
  */
 @theme {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
@@ -11,12 +13,13 @@
   --color-ink: #08090b;
   --color-panel: #0d0f12;
   --color-raised: #14171c;
-  --color-line: #23272e;
-  --color-line-soft: #191c21;
+  --color-line: #262a31;
+  --color-line-soft: #1a1d22;
 
   --color-text: #e7eaee;
-  --color-muted: #98a0ab;
-  --color-faint: #5f6772;
+  --color-muted: #a3aab4;
+  /* The dimmest text colour; kept at 4.5:1 or better on panel and raised. */
+  --color-faint: #7a828d;
 
   --color-brand: #ff8a4c;
   --color-enhance: #f5b544;
@@ -40,39 +43,35 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/*
- * Faint grid behind the page, so panels read as cards on a surface. It lives on
- * a pseudo-element: a mask on the container itself would fade the content too.
- */
-.surface-grid {
-  position: relative;
-  isolation: isolate;
+@layer base {
+  /* Tailwind v4 resets buttons to the default cursor; controls should say they are controls. */
+  button:not(:disabled),
+  a[href],
+  summary,
+  select,
+  label[for],
+  label:has(> input[type="file"]) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--color-brand);
+    outline-offset: 2px;
+  }
 }
 
-.surface-grid::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, #ffffff06 1px, transparent 1px),
-    linear-gradient(to bottom, #ffffff06 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(
-    ellipse 90% 55% at 50% 0%,
-    #000 30%,
-    transparent 100%
-  );
-}
-
+/* Status pulse for a node or hop that is running right now. */
 @keyframes pulse-node {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.35;
   }
 }
 
@@ -80,45 +79,19 @@ body {
   animation: pulse-node 1.4s ease-in-out infinite;
 }
 
-@keyframes sweep {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(200%);
-  }
-}
-
-.sweep::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--color-brand) 45%, transparent),
-    transparent
-  );
-  animation: sweep 1.6s ease-in-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .node-running,
-  .sweep::after {
+  .node-running {
     animation: none;
   }
 }
 
 /* Scrollbars inside panels, kept quiet. */
-.thin-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
 }
-.thin-scroll::-webkit-scrollbar-thumb {
-  background: var(--color-line);
-  border-radius: 999px;
-}
-.thin-scroll::-webkit-scrollbar-track {
-  background: transparent;
+
+/* The eval report opens as a right-hand sheet on a native <dialog>. */
+dialog.sheet::backdrop {
+  background: rgb(0 0 0 / 0.6);
 }

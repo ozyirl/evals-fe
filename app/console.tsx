@@ -7,9 +7,11 @@ import {
   assessByUrl,
   getEvalSummary,
   listAssessments,
+  listDeciders,
   listEvents,
   setHumanLabel,
   type AssessmentRow,
+  type Decider,
   type EvalSummary,
   type PipelineEvent,
 } from "@/lib/api";
@@ -45,6 +47,8 @@ export function Console({
   const [labelPending, setLabelPending] = useState(false);
   const [tab, setTab] = useState<RunTab>("decision");
   const [evalOpen, setEvalOpen] = useState(false);
+  const [decider, setDecider] = useState<Decider>("gemini");
+  const [deciders, setDeciders] = useState<Decider[]>(["gemini"]);
   // The live poll for the run in flight; flipping `cancelled` ends its loop.
   const poll = useRef<{ cancelled: boolean } | null>(null);
 
@@ -144,6 +148,23 @@ export function Console({
     };
   }, [initialSummary, getToken]);
 
+  // An older or keyless server lists Gemini only; the switch then offers nothing else.
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const { available } = await listDeciders(await getToken());
+        if (active) setDeciders(available);
+      } catch {
+        // Gemini alone still works.
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [getToken]);
+
   async function start(input: RunInput) {
     const runId = crypto.randomUUID();
 
@@ -159,8 +180,8 @@ export function Console({
       const token = await getToken();
       const result =
         input.kind === "url"
-          ? await assessByUrl(token, input.imageUrl, runId)
-          : await assessByFile(token, input.file, runId);
+          ? await assessByUrl(token, input.imageUrl, runId, decider)
+          : await assessByFile(token, input.file, runId, decider);
 
       stopPolling();
       const view = fromResult(result, input.kind, input.preview, input.title, null);
@@ -258,7 +279,14 @@ export function Console({
           below it the columns stack and the page scrolls. */}
       <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-3 p-3 xl:h-[calc(100dvh-44px)] xl:flex-none xl:grid-cols-[300px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]">
         <div className="flex min-h-0 min-w-0 flex-col gap-3">
-          <SourcePanel index={1} running={phase === "running"} onRun={start} />
+          <SourcePanel
+            index={1}
+            running={phase === "running"}
+            onRun={start}
+            decider={decider}
+            deciders={deciders}
+            onDecider={setDecider}
+          />
           <RunHistory
             index={2}
             className="h-[360px] xl:h-auto xl:flex-1"

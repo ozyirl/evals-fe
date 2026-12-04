@@ -72,6 +72,26 @@ export type EnhancementPrompt = {
   negativePrompt: string;
 };
 
+/** Which model's calls the confidence gate and the QA verdict act on. */
+export type Decider = "gemini" | "jev";
+
+/** The ENHANCE/KEEP call the confidence gate acted on. */
+export type GateRecord = {
+  decider: Decider;
+  model: string;
+  decision: "ENHANCE" | "KEEP";
+  confidence: number;
+  /** Jev's distribution over the two labels; null for Gemini. */
+  probabilities: { ENHANCE: number; KEEP: number } | null;
+  /** On a Jev run, Gemini's own call on the same image, for comparison. */
+  shadow: {
+    decider: "gemini";
+    model: string;
+    decision: "ENHANCE" | "KEEP";
+    confidence: number;
+  } | null;
+};
+
 /** Where a run ended up once the loop had nothing left to do. */
 export type RunOutcome =
   | "published_original"
@@ -100,6 +120,10 @@ export type ImageQaResult = {
   preservationViolations: string[];
   issues: string[];
   reason: string;
+  /** Absent on verdicts from before the switch, which were all Gemini's. */
+  judge?: Decider;
+  /** On a Jev verdict `scores` are Jev's probabilities; these are Gemini's. */
+  geminiScores?: Record<QaGoal, number> | null;
 };
 
 /** One generated candidate and what the judge made of it. */
@@ -137,6 +161,9 @@ export type ImageAssessmentResult = {
   requiresEnhancement: boolean;
   needsReview: boolean;
   assessment: ImageQualityAssessment;
+  /** Absent from an older server, which only had Gemini. */
+  decider?: Decider;
+  gate?: GateRecord;
   /** Downstream handler the server dispatched the image to. */
   destination: "enhance" | "keep";
   enhancementPrompt: EnhancementPrompt | null;
@@ -171,6 +198,8 @@ export type AssessmentRow = {
   mimeType: string | null;
   byteSize: number | null;
   status: "completed" | "failed";
+  decider?: Decider;
+  gate?: GateRecord | null;
   label: "ENHANCE" | "KEEP" | null;
   requiresEnhancement: boolean | null;
   needsReview: boolean | null;
@@ -213,18 +242,33 @@ export type EvalSummary = {
     overall: KPoint[];
     goals: Record<QaGoal, KPoint[]>;
     thresholds: Record<QaGoal, number>;
+    jevThresholds?: Record<QaGoal, number>;
   };
   /** Agent decision against the human label, with ENHANCE as the positive class. */
-  confusion: {
-    labelled: number;
-    truePositive: number;
-    falsePositive: number;
-    falseNegative: number;
-    trueNegative: number;
-    accuracy: number | null;
-    precision: number | null;
-    recall: number | null;
+  confusion: Confusion;
+  /** Absent from an older server. */
+  deciders?: {
+    /** Each run's own gate call, split by the decider that made it. */
+    byDecider: Record<Decider, Confusion & { runs: number }>;
+    /** Labelled Jev runs, scored for Jev and for Gemini's shadow call on the same image. */
+    headToHead: {
+      pairs: number;
+      disagreements: number;
+      jev: Confusion;
+      gemini: Confusion;
+    };
   };
+};
+
+export type Confusion = {
+  labelled: number;
+  truePositive: number;
+  falsePositive: number;
+  falseNegative: number;
+  trueNegative: number;
+  accuracy: number | null;
+  precision: number | null;
+  recall: number | null;
 };
 
 /**
@@ -235,20 +279,27 @@ export function assessByUrl(
   token: string | null,
   imageUrl: string,
   runId?: string,
+  decider: Decider = "gemini",
 ) {
   return apiFetch<ImageAssessmentResult>("/agent/assess-image", {
     token,
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(runId ? { imageUrl, runId } : { imageUrl }),
+    body: JSON.stringify(runId ? { imageUrl, runId, decider } : { imageUrl, decider }),
   });
 }
 
-export function assessByFile(token: string | null, file: File, runId?: string) {
+export function assessByFile(
+  token: string | null,
+  file: File,
+  runId?: string,
+  decider: Decider = "gemini",
+) {
   const form = new FormData();
   // Field name must stay "file": that is what FileInterceptor expects.
   form.append("file", file);
   if (runId) form.append("runId", runId);
+  form.append("decider", decider);
   return apiFetch<ImageAssessmentResult>("/agent/assess-image/file", {
     token,
     method: "POST",
@@ -283,6 +334,14 @@ export function setHumanLabel(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ label }),
   });
+}
+
+/** Which deciders the server can run; Jev needs a TypeSafe key there. */
+export function listDeciders(token: string | null) {
+  return apiFetch<{ available: Decider[]; default: Decider }>(
+    "/agent/deciders",
+    { token, cache: "no-store" },
+  );
 }
 
 export function getEvalSummary(token: string | null) {

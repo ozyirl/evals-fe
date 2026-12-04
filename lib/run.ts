@@ -85,6 +85,8 @@ export function fromRow(row: AssessmentRow): ViewRun {
           requiresEnhancement: row.requiresEnhancement ?? false,
           needsReview: row.needsReview ?? false,
           destination: row.requiresEnhancement ? "enhance" : "keep",
+          decider: row.decider ?? "gemini",
+          gate: row.gate ?? undefined,
           assessment: {
             decision: row.label!,
             confidence: row.confidence!,

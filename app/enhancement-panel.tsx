@@ -9,7 +9,7 @@ import type {
   RunOutcome,
 } from "@/lib/api";
 import { boxButtonClass, CornerFrame, Pip } from "@/components/ui/panel";
-import { QA_GOALS, QA_MIN_CONFIDENCE, QA_THRESHOLDS } from "@/lib/qa";
+import { QA_GOALS, QA_MIN_CONFIDENCE, qaThresholds } from "@/lib/qa";
 import {
   bestAttempt,
   OUTCOME_LABEL,
@@ -310,8 +310,16 @@ function Attempt({ attempt, accepted }: { attempt: EnhancementAttempt; accepted:
 
 /** The judge's evidence for one candidate. */
 function Verdict({ qa }: { qa: ImageQaResult }) {
+  const jev = qa.judge === "jev";
+  const thresholds = qaThresholds(qa.judge);
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+      {jev && (
+        <p className="font-mono text-[10px] text-faint">
+          Jev judged: each bar is the probability the condition holds. Gemini
+          wrote the notes below.
+        </p>
+      )}
       <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
         {QA_GOALS.map((goal) => (
           <ThresholdBar
@@ -319,12 +327,17 @@ function Verdict({ qa }: { qa: ImageQaResult }) {
             label={goal.label}
             hint={goal.hint}
             value={qa.scores[goal.key]}
-            threshold={QA_THRESHOLDS[goal.key]}
+            threshold={thresholds[goal.key]}
+            shadow={qa.geminiScores?.[goal.key]}
           />
         ))}
         <ThresholdBar
-          label="Judge confidence"
-          hint="How sure the judge was. Below the threshold the candidate is held for a person."
+          label={jev ? "Jev certainty" : "Judge confidence"}
+          hint={
+            jev
+              ? "Its least decisive answer. Under the threshold one answer was close to a coin flip, so the candidate is held for a person."
+              : "How sure the judge was. Below the threshold the candidate is held for a person."
+          }
           value={qa.confidence}
           threshold={QA_MIN_CONFIDENCE}
           belowTone="bg-review"
@@ -350,6 +363,7 @@ function ThresholdBar({
   hint,
   value,
   threshold,
+  shadow,
   belowTone = "bg-fail",
   belowText = "text-fail",
 }: {
@@ -357,6 +371,8 @@ function ThresholdBar({
   hint: string;
   value: number;
   threshold: number;
+  /** Gemini's score for the same goal on a Jev verdict; informational only. */
+  shadow?: number;
   belowTone?: string;
   belowText?: string;
 }) {
@@ -382,6 +398,11 @@ function ThresholdBar({
           style={{ left: `${threshold * 100}%` }}
         />
       </div>
+      {shadow !== undefined && (
+        <span className="font-mono text-[10px] tabular-nums text-faint">
+          Gemini scored {shadow.toFixed(2)}
+        </span>
+      )}
     </div>
   );
 }

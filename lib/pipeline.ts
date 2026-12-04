@@ -308,6 +308,8 @@ const STEP_LABELS: Record<string, string> = {
   post_process: "Post-process & final QA",
   publish: "Publish",
   persist_assessment: "Persist assessment",
+  jev_gate: "Jev gate call",
+  jev_qa: "Jev QA",
 };
 
 /** The one-based attempt a loop hop belongs to, when the server recorded it. */

@@ -53,6 +53,7 @@ export function EvalPanel({
       <RunTallies runs={summary.runs} loading={loading} />
       <PassAtK passAtK={summary.passAtK} />
       <Confusion confusion={summary.confusion} />
+      {summary.deciders && <HeadToHead deciders={summary.deciders} />}
       <Outcomes outcomes={summary.outcomes} />
     </div>
   );
@@ -81,7 +82,7 @@ function RunTallies({ runs, loading }: { runs: EvalSummary["runs"]; loading: boo
 }
 
 function PassAtK({ passAtK }: { passAtK: EvalSummary["passAtK"] }) {
-  const { cohort, overall, goals, thresholds } = passAtK;
+  const { cohort, overall, goals, thresholds, jevThresholds } = passAtK;
 
   return (
     <section className="flex flex-col gap-3 border-b border-line-soft p-4">
@@ -128,6 +129,11 @@ function PassAtK({ passAtK }: { passAtK: EvalSummary["passAtK"] }) {
                     <th scope="row" className="border-t border-line-soft py-1.5 text-left font-normal text-muted">
                       {goal.label}
                       <span className="ml-1.5 font-mono text-faint">≥ {thresholds[goal.key]}</span>
+                      {jevThresholds && (
+                        <span className="ml-1 font-mono text-faint">
+                          · Jev ≥ {jevThresholds[goal.key]}
+                        </span>
+                      )}
                     </th>
                     {overall.map((point) => {
                       const cell = goals[goal.key]?.find((entry) => entry.k === point.k);
@@ -233,6 +239,84 @@ function Confusion({ confusion }: { confusion: EvalSummary["confusion"] }) {
     </section>
   );
 }
+
+/**
+ * Jev against Gemini on the same images. Every Jev run also asks Gemini, so
+ * each labelled Jev run scores both deciders on identical inputs; comparing
+ * Gemini-run and Jev-run cohorts instead would mix in different images.
+ */
+function HeadToHead({ deciders }: { deciders: NonNullable<EvalSummary["deciders"]> }) {
+  const { headToHead, byDecider } = deciders;
+  const { pairs } = headToHead;
+  const rows: [string, (c: ConfusionCounts) => string, string][] = [
+    ["Accuracy", (c) => percent(c.accuracy), "Calls that match the human label."],
+    ["Precision", (c) => percent(c.precision), "Of the ENHANCE calls, the share a human agrees with."],
+    ["Recall", (c) => percent(c.recall), "Of the images a human says need it, the share called ENHANCE."],
+    ["False positive", (c) => String(c.falsePositive), "Sent to enhancement when a human says keep."],
+    ["False negative", (c) => String(c.falseNegative), "Kept when a human says enhance."],
+  ];
+
+  return (
+    <section className="flex flex-col gap-3 border-b border-line-soft p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <Label>Head to head · Jev vs Gemini at the gate</Label>
+        <span className="font-mono text-[10.5px] text-faint">
+          n = {pairs} paired run{pairs === 1 ? "" : "s"}
+        </span>
+      </div>
+
+      {pairs === 0 ? (
+        <p className="rounded-[4px] border border-dashed border-line px-3 py-6 text-center text-[12px] leading-5 text-faint">
+          No labelled Jev runs yet. Run images with the Jev decider, then label
+          them: each one scores Jev and Gemini on the same photo.
+        </p>
+      ) : (
+        <>
+          <table className="w-full border-separate border-spacing-0 text-[11.5px]">
+            <thead>
+              <tr className="text-faint">
+                <th scope="col" className="pb-1.5 text-left font-normal">
+                  Metric
+                </th>
+                <th scope="col" className="pb-1.5 pl-2 text-right font-mono font-normal">
+                  Jev
+                </th>
+                <th scope="col" className="pb-1.5 pl-2 text-right font-mono font-normal">
+                  Gemini
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([name, read, hint]) => (
+                <tr key={name} title={hint}>
+                  <th scope="row" className="border-t border-line-soft py-1.5 text-left font-normal text-muted">
+                    {name}
+                  </th>
+                  <td className="border-t border-line-soft py-1.5 pl-2 text-right font-mono tabular-nums text-text">
+                    {read(headToHead.jev)}
+                  </td>
+                  <td className="border-t border-line-soft py-1.5 pl-2 text-right font-mono tabular-nums text-text">
+                    {read(headToHead.gemini)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-[11px] leading-4 text-faint">
+            The two disagreed on {headToHead.disagreements} of {pairs}. Those
+            images are where the labels decide which decider is better.
+          </p>
+        </>
+      )}
+
+      <p className="font-mono text-[10.5px] text-faint">
+        Runs by decider: Gemini {byDecider.gemini.runs} · Jev {byDecider.jev.runs}
+      </p>
+    </section>
+  );
+}
+
+type ConfusionCounts = EvalSummary["confusion"];
 
 function Cell({ value, label, agree = false }: { value: number; label: string; agree?: boolean }) {
   const tone =
